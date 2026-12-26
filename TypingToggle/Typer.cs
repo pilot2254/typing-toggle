@@ -1,0 +1,102 @@
+using System.Net;
+using System.Text.Json;
+
+namespace TypingToggle;
+
+public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, CancellationToken, Task>? delay = null)
+{
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
+
+    public async Task<bool> RunAsync(string token, ulong channelId, CancellationToken ct)
+    {
+        var failures = 0;
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                TimeSpan wait;
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Post,
+                        $"https://discord.com/api/v10/channels/{channelId}/typing");
+                    request.Headers.TryAddWithoutValidation("Authorization", token);
+                    request.Headers.UserAgent.ParseAdd("TypingToggle/1.0");
+
+                    using var response = await http.SendAsync(request, ct);
+                    var status = (int)response.StatusCode;
+
+                    if (response.StatusCode == HttpStatusCode.NoContent)
+                    {
+                        failures = 0;
+                        wait = TimeSpan.FromSeconds(8);
+                        log("Typing");
+                    }
+                    else if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                    {
+                        wait = await GetRetryAfterAsync(response, ct);
+                        log($"Rate limited, waiting {wait.TotalSeconds:0.#}s");
+                    }
+                    else if (status >= 500)
+                    {
+                        wait = Backoff(failures++);
+                        log($"Discord returned {status}, retrying in {wait.TotalSeconds}s");
+                    }
+                    else
+                    {
+                        var reason = status switch
+                        {
+                            401 => "Invalid token",
+                            403 => "No access to that channel",
+                            404 => "Channel not found",
+                            _ => "Unexpected response"
+                        };
+                        var body = await ReadJsonAsync(response, ct);
+                        log($"{reason} (status {status}, code {GetNumber(body, "code")?.ToString() ?? "none"})");
+                        return false;
+                    }
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested && e is (HttpRequestException or TaskCanceledException))
+                {
+                    wait = Backoff(failures++);
+                    log($"Network error, retrying in {wait.TotalSeconds}s");
+                }
+
+                await _delay(wait, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            log("Stopped");
+            return true;
+        }
+    }
+
+    private static TimeSpan Backoff(int failures) => TimeSpan.FromSeconds(Math.Min(60, 2 << Math.Min(failures, 5)));
+
+    private static async Task<TimeSpan> GetRetryAfterAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var body = await ReadJsonAsync(response, ct);
+        var seconds = GetNumber(body, "retry_after") ?? response.Headers.RetryAfter?.Delta?.TotalSeconds ?? 10;
+        return TimeSpan.FromSeconds(Math.Clamp(seconds, 1, 86400));
+    }
+
+    private static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(ct));
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
+    }
+
+    private static double? GetNumber(JsonElement json, string name) =>
+        json.ValueKind == JsonValueKind.Object
+        && json.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.Number
+            ? value.GetDouble()
+            : null;
+}
