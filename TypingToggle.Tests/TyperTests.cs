@@ -10,7 +10,7 @@ public class TyperTests
     private readonly List<double> _waits = [];
     private int _maxWaits = 1;
 
-    private Task<bool> Run() => new Typer(new HttpClient(_handler), _log.Add, Delay).RunAsync("fake-token", 123, _cts.Token);
+    private Task<HttpStatusCode?> Run() => new Typer(new HttpClient(_handler), _log.Add, Delay).RunAsync("fake-token", 123, _cts.Token);
 
     private Task Delay(TimeSpan time, CancellationToken ct)
     {
@@ -23,7 +23,7 @@ public class TyperTests
     [Fact]
     public async Task SendsTypingRequest()
     {
-        Assert.True(await Run());
+        Assert.Null(await Run());
 
         var request = Assert.Single(_handler.Requests);
         Assert.Equal(HttpMethod.Post, request.Method);
@@ -37,7 +37,7 @@ public class TyperTests
     {
         _maxWaits = 3;
 
-        Assert.True(await Run());
+        Assert.Null(await Run());
         Assert.Equal([8, 8, 8], _waits);
         Assert.Equal(3, _handler.Requests.Count);
     }
@@ -56,7 +56,7 @@ public class TyperTests
         await waiting.Task;
         _cts.Cancel();
 
-        Assert.True(await run.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Null(await run.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Single(_handler.Requests);
     }
 
@@ -68,7 +68,7 @@ public class TyperTests
         var run = Run();
         _cts.Cancel();
 
-        Assert.True(await run.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Null(await run.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Empty(_waits);
     }
 
@@ -78,7 +78,7 @@ public class TyperTests
         _maxWaits = 2;
         _handler.Add(429, """{"message":"slow down","retry_after":2.5,"global":true}""");
 
-        Assert.True(await Run());
+        Assert.Null(await Run());
         Assert.Equal([2.5, 8], _waits);
     }
 
@@ -88,7 +88,7 @@ public class TyperTests
         var response = _handler.Add(429, "<html>");
         response.Headers.Add("Retry-After", "30");
 
-        Assert.True(await Run());
+        Assert.Null(await Run());
         Assert.Equal([30], _waits);
     }
 
@@ -102,7 +102,7 @@ public class TyperTests
     {
         _handler.Add(status, """{"message":"x","code":50001}""");
 
-        Assert.False(await Run());
+        Assert.Equal((HttpStatusCode)status, await Run());
         Assert.Single(_handler.Requests);
         Assert.Equal([$"{reason} (status {status}, code 50001)"], _log);
     }
@@ -115,7 +115,7 @@ public class TyperTests
             _handler.Add(503, "");
         _handler.AddNetworkError();
 
-        Assert.True(await Run());
+        Assert.Null(await Run());
         Assert.Equal([2, 4, 8, 16, 32, 60, 60, 8], _waits);
     }
 
@@ -128,7 +128,7 @@ public class TyperTests
         _handler.Add(429, "fake-token");
         _handler.Add(401, "fake-token");
 
-        Assert.False(await Run());
+        Assert.Equal(HttpStatusCode.Unauthorized, await Run());
         Assert.Equal(4, _log.Count);
         Assert.DoesNotContain(_log, line => line.Contains("fake-token"));
     }

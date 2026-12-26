@@ -7,7 +7,7 @@ public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, Cancellat
 {
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
 
-    public async Task<bool> RunAsync(string token, ulong channelId, CancellationToken ct)
+    public async Task<HttpStatusCode?> RunAsync(string token, ulong channelId, CancellationToken ct)
     {
         var failures = 0;
         try
@@ -53,7 +53,7 @@ public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, Cancellat
                         };
                         var body = await ReadJsonAsync(response, ct);
                         log($"{reason} (status {status}, code {GetNumber(body, "code")?.ToString() ?? "none"})");
-                        return false;
+                        return response.StatusCode;
                     }
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested && e is (HttpRequestException or TaskCanceledException))
@@ -68,7 +68,7 @@ public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, Cancellat
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             log("Stopped");
-            return true;
+            return null;
         }
     }
 
