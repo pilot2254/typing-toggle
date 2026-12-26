@@ -5,17 +5,18 @@ namespace TypingToggle;
 
 public class Typer(HttpClient http, Action<ulong, string> log, Func<TimeSpan, CancellationToken, Task>? delay = null)
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(8);
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
     private Task _globalPause = Task.CompletedTask;
+    private TimeSpan _interval = TimeSpan.FromSeconds(8);
 
     public async Task<HttpStatusCode?[]> RunAllAsync(string token, IReadOnlyCollection<ulong> channels, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var gap = TimeSpan.FromSeconds(Math.Min(1, Interval.TotalSeconds / channels.Count));
+        // Discord allows about one typing request per second across all channels.
+        _interval = TimeSpan.FromSeconds(Math.Max(8, channels.Count));
         return await Task.WhenAll(channels.Select(async (channelId, i) =>
         {
-            var refused = await RunAsync(token, channelId, cts.Token, i * gap);
+            var refused = await RunAsync(token, channelId, cts.Token, TimeSpan.FromSeconds(i));
             if (refused == HttpStatusCode.Unauthorized)
                 cts.Cancel();
             return refused;
@@ -48,7 +49,7 @@ public class Typer(HttpClient http, Action<ulong, string> log, Func<TimeSpan, Ca
                     if (response.StatusCode == HttpStatusCode.NoContent)
                     {
                         failures = 0;
-                        wait = Interval;
+                        wait = _interval;
                         log(channelId, "Typing");
                     }
                     else if (response.StatusCode == HttpStatusCode.TooManyRequests)

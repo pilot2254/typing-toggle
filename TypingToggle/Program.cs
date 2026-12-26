@@ -113,6 +113,8 @@ using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = fal
 };
 
 Console.WriteLine("Press Ctrl+C or run 'TypingToggle stop' to stop.");
+if (locks.Count > 8)
+    Console.WriteLine("With more than 8 channels the indicator can flicker, because Discord limits how often it can be sent.");
 var typer = new Typer(http, (channel, message) =>
     Console.WriteLine($"{DateTime.Now:HH:mm:ss} {(channels.Length > 1 ? $"{channel} " : "")}{message}"));
 var refused = await typer.RunAllAsync(token, locks.Keys, cts.Token);

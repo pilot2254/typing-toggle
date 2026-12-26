@@ -185,9 +185,9 @@ public class TyperTests
     }
 
     [Theory]
-    [InlineData(4, 1)]
-    [InlineData(16, 0.5)]
-    public async Task SpreadsOutChannels(int count, double gap)
+    [InlineData(4, 8)]
+    [InlineData(16, 16)]
+    public async Task SendsAtMostOncePerSecond(int count, double interval)
     {
         var typer = new Typer(new HttpClient(_handler), (_, _) => { }, (time, ct) =>
         {
@@ -200,7 +200,7 @@ public class TyperTests
         await run.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Single(_handler.Requests);
-        Assert.Equal(Enumerable.Range(1, count - 1).Select(i => i * gap), _waits.Where(wait => wait != 8));
+        Assert.Equal(Enumerable.Range(1, count - 1).Select(i => (double)i).Append(interval), _waits.Order());
     }
 
     private class FakeHandler : HttpMessageHandler

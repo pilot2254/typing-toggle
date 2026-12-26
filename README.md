@@ -14,7 +14,7 @@ TypingToggle forget
 
 - it asks for your token on the first run and saves it encrypted in `%LOCALAPPDATA%\TypingToggle`
 - `forget` deletes the saved token
-- `all` starts every channel in `channels.txt`
+- `all` starts every channel in `channels.txt`. keep it to 8 or less, with more the indicator flickers because of discord's rate limit
 - `stop` stops everything, ctrl+c stops just that terminal
 - the indicator goes away within about 10 seconds after stopping
 - discord doesn't allow automating user accounts, so you can get banned for this
