@@ -5,26 +5,31 @@ namespace TypingToggle;
 
 public class Typer(HttpClient http, Action<ulong, string> log, Func<TimeSpan, CancellationToken, Task>? delay = null)
 {
+    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(8);
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
     private Task _globalPause = Task.CompletedTask;
 
-    public async Task<HttpStatusCode?[]> RunAllAsync(string token, IEnumerable<ulong> channels, CancellationToken ct)
+    public async Task<HttpStatusCode?[]> RunAllAsync(string token, IReadOnlyCollection<ulong> channels, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        return await Task.WhenAll(channels.Select(async channelId =>
+        var gap = TimeSpan.FromSeconds(Math.Min(1, Interval.TotalSeconds / channels.Count));
+        return await Task.WhenAll(channels.Select(async (channelId, i) =>
         {
-            var refused = await RunAsync(token, channelId, cts.Token);
+            var refused = await RunAsync(token, channelId, cts.Token, i * gap);
             if (refused == HttpStatusCode.Unauthorized)
                 cts.Cancel();
             return refused;
         }));
     }
 
-    public async Task<HttpStatusCode?> RunAsync(string token, ulong channelId, CancellationToken ct)
+    public async Task<HttpStatusCode?> RunAsync(string token, ulong channelId, CancellationToken ct, TimeSpan startDelay = default)
     {
         var failures = 0;
         try
         {
+            if (startDelay > TimeSpan.Zero)
+                await _delay(startDelay, ct);
+
             while (true)
             {
                 await _globalPause;
@@ -43,7 +48,7 @@ public class Typer(HttpClient http, Action<ulong, string> log, Func<TimeSpan, Ca
                     if (response.StatusCode == HttpStatusCode.NoContent)
                     {
                         failures = 0;
-                        wait = TimeSpan.FromSeconds(8);
+                        wait = Interval;
                         log(channelId, "Typing");
                     }
                     else if (response.StatusCode == HttpStatusCode.TooManyRequests)

@@ -163,7 +163,8 @@ public class TyperTests
     {
         _handler.Add(204, "");
         _handler.Add(401, "");
-        var typer = new Typer(new HttpClient(_handler), (_, _) => { }, (_, ct) => Task.Delay(Timeout.Infinite, ct));
+        var typer = new Typer(new HttpClient(_handler), (_, _) => { },
+            (time, ct) => Task.Delay(time.TotalSeconds == 8 ? Timeout.Infinite : 0, ct));
 
         var results = await typer.RunAllAsync("fake-token", [1, 2], _cts.Token).WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -173,7 +174,7 @@ public class TyperTests
     [Fact]
     public async Task NoAccessStopsOnlyThatChannel()
     {
-        _maxWaits = 3;
+        _maxWaits = 4;
         _handler.Add(403, "");
         var typer = new Typer(new HttpClient(_handler), (_, _) => { }, Delay);
 
@@ -181,6 +182,25 @@ public class TyperTests
 
         Assert.Equal([HttpStatusCode.Forbidden, null], results);
         Assert.Equal(4, _handler.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(4, 1)]
+    [InlineData(16, 0.5)]
+    public async Task SpreadsOutChannels(int count, double gap)
+    {
+        var typer = new Typer(new HttpClient(_handler), (_, _) => { }, (time, ct) =>
+        {
+            _waits.Add(time.TotalSeconds);
+            return Task.Delay(Timeout.Infinite, ct);
+        });
+
+        var run = typer.RunAllAsync("fake-token", Enumerable.Range(1, count).Select(i => (ulong)i).ToArray(), _cts.Token);
+        _cts.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Single(_handler.Requests);
+        Assert.Equal(Enumerable.Range(1, count - 1).Select(i => i * gap), _waits.Where(wait => wait != 8));
     }
 
     private class FakeHandler : HttpMessageHandler
