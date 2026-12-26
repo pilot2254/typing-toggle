@@ -7,16 +7,26 @@ shows you as typing in a discord channel until you stop it
 
 ```
 TypingToggle <channelid>
+TypingToggle all
 TypingToggle stop
 TypingToggle forget
 ```
 
 - it asks for your token on the first run and saves it encrypted in `%LOCALAPPDATA%\TypingToggle`
 - `forget` deletes the saved token
-- `stop` stops every running channel, ctrl+c stops just that one
-- run it again in another terminal for more channels
+- `all` starts every channel in `channels.txt`
+- `stop` stops everything, ctrl+c stops just that terminal
 - the indicator goes away within about 10 seconds after stopping
 - discord doesn't allow automating user accounts, so you can get banned for this
+
+## channels.txt
+
+put it next to the exe, one channel id per line. anything after `#` is ignored
+
+```
+123456789012345678 # friends
+234567890123456789 # general
+```
 
 ## build
 
