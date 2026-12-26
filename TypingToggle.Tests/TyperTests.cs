@@ -10,7 +10,7 @@ public class TyperTests
     private readonly List<double> _waits = [];
     private int _maxWaits = 1;
 
-    private Task<HttpStatusCode?> Run() => new Typer(new HttpClient(_handler), _log.Add, Delay).RunAsync("fake-token", 123, _cts.Token);
+    private Task<HttpStatusCode?> Run() => new Typer(new HttpClient(_handler), (_, message) => _log.Add(message), Delay).RunAsync("fake-token", 123, _cts.Token);
 
     private Task Delay(TimeSpan time, CancellationToken ct)
     {
@@ -46,7 +46,7 @@ public class TyperTests
     public async Task CancelInterruptsWait()
     {
         var waiting = new TaskCompletionSource();
-        var typer = new Typer(new HttpClient(_handler), _log.Add, (_, ct) =>
+        var typer = new Typer(new HttpClient(_handler), (_, _) => { }, (_, ct) =>
         {
             waiting.SetResult();
             return Task.Delay(Timeout.Infinite, ct);
@@ -131,6 +131,56 @@ public class TyperTests
         Assert.Equal(HttpStatusCode.Unauthorized, await Run());
         Assert.Equal(4, _log.Count);
         Assert.DoesNotContain(_log, line => line.Contains("fake-token"));
+    }
+
+    [Fact]
+    public async Task GlobalLimitPausesAllChannels()
+    {
+        _handler.Add(429, """{"retry_after":5,"global":true}""");
+        var limited = new TaskCompletionSource();
+        var resume = new TaskCompletionSource();
+        var sent = 0;
+        var typer = new Typer(new HttpClient(_handler), (_, message) =>
+        {
+            if (message.StartsWith("Rate limited"))
+                limited.SetResult();
+            else if (message == "Typing" && Interlocked.Increment(ref sent) == 2)
+                _cts.Cancel();
+        }, (time, ct) => time.TotalSeconds == 5 ? resume.Task : Task.Delay(Timeout.Infinite, ct));
+
+        var first = typer.RunAsync("fake-token", 1, _cts.Token);
+        await limited.Task;
+        var second = typer.RunAsync("fake-token", 2, _cts.Token);
+        Assert.Single(_handler.Requests);
+
+        resume.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(3, _handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task InvalidTokenStopsAllChannels()
+    {
+        _handler.Add(204, "");
+        _handler.Add(401, "");
+        var typer = new Typer(new HttpClient(_handler), (_, _) => { }, (_, ct) => Task.Delay(Timeout.Infinite, ct));
+
+        var results = await typer.RunAllAsync("fake-token", [1, 2], _cts.Token).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal([null, HttpStatusCode.Unauthorized], results);
+    }
+
+    [Fact]
+    public async Task NoAccessStopsOnlyThatChannel()
+    {
+        _maxWaits = 3;
+        _handler.Add(403, "");
+        var typer = new Typer(new HttpClient(_handler), (_, _) => { }, Delay);
+
+        var results = await typer.RunAllAsync("fake-token", [1, 2], _cts.Token);
+
+        Assert.Equal([HttpStatusCode.Forbidden, null], results);
+        Assert.Equal(4, _handler.Requests.Count);
     }
 
     private class FakeHandler : HttpMessageHandler

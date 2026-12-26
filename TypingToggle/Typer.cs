@@ -3,9 +3,22 @@ using System.Text.Json;
 
 namespace TypingToggle;
 
-public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, CancellationToken, Task>? delay = null)
+public class Typer(HttpClient http, Action<ulong, string> log, Func<TimeSpan, CancellationToken, Task>? delay = null)
 {
     private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
+    private Task _globalPause = Task.CompletedTask;
+
+    public async Task<HttpStatusCode?[]> RunAllAsync(string token, IEnumerable<ulong> channels, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        return await Task.WhenAll(channels.Select(async channelId =>
+        {
+            var refused = await RunAsync(token, channelId, cts.Token);
+            if (refused == HttpStatusCode.Unauthorized)
+                cts.Cancel();
+            return refused;
+        }));
+    }
 
     public async Task<HttpStatusCode?> RunAsync(string token, ulong channelId, CancellationToken ct)
     {
@@ -14,6 +27,7 @@ public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, Cancellat
         {
             while (true)
             {
+                await _globalPause;
                 ct.ThrowIfCancellationRequested();
                 TimeSpan wait;
                 try
@@ -30,17 +44,23 @@ public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, Cancellat
                     {
                         failures = 0;
                         wait = TimeSpan.FromSeconds(8);
-                        log("Typing");
+                        log(channelId, "Typing");
                     }
                     else if (response.StatusCode == HttpStatusCode.TooManyRequests)
                     {
-                        wait = await GetRetryAfterAsync(response, ct);
-                        log($"Rate limited, waiting {wait.TotalSeconds:0.#}s");
+                        var body = await ReadJsonAsync(response, ct);
+                        wait = GetRetryAfter(body, response);
+                        var isGlobal = IsGlobal(body);
+                        if (isGlobal)
+                            _globalPause = _delay(wait, ct);
+                        log(channelId, $"Rate limited, waiting {wait.TotalSeconds:0.#}s");
+                        if (isGlobal)
+                            continue;
                     }
                     else if (status >= 500)
                     {
                         wait = Backoff(failures++);
-                        log($"Discord returned {status}, retrying in {wait.TotalSeconds}s");
+                        log(channelId, $"Discord returned {status}, retrying in {wait.TotalSeconds}s");
                     }
                     else
                     {
@@ -52,14 +72,14 @@ public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, Cancellat
                             _ => "Unexpected response"
                         };
                         var body = await ReadJsonAsync(response, ct);
-                        log($"{reason} (status {status}, code {GetNumber(body, "code")?.ToString() ?? "none"})");
+                        log(channelId, $"{reason} (status {status}, code {GetNumber(body, "code")?.ToString() ?? "none"})");
                         return response.StatusCode;
                     }
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested && e is (HttpRequestException or TaskCanceledException))
                 {
                     wait = Backoff(failures++);
-                    log($"Network error, retrying in {wait.TotalSeconds}s");
+                    log(channelId, $"Network error, retrying in {wait.TotalSeconds}s");
                 }
 
                 await _delay(wait, ct);
@@ -67,16 +87,15 @@ public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, Cancellat
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            log("Stopped");
+            log(channelId, "Stopped");
             return null;
         }
     }
 
     private static TimeSpan Backoff(int failures) => TimeSpan.FromSeconds(Math.Min(60, 2 << Math.Min(failures, 5)));
 
-    private static async Task<TimeSpan> GetRetryAfterAsync(HttpResponseMessage response, CancellationToken ct)
+    private static TimeSpan GetRetryAfter(JsonElement body, HttpResponseMessage response)
     {
-        var body = await ReadJsonAsync(response, ct);
         var seconds = GetNumber(body, "retry_after") ?? response.Headers.RetryAfter?.Delta?.TotalSeconds ?? 10;
         return TimeSpan.FromSeconds(Math.Clamp(seconds, 1, 86400));
     }
@@ -92,6 +111,11 @@ public class Typer(HttpClient http, Action<string> log, Func<TimeSpan, Cancellat
             return default;
         }
     }
+
+    private static bool IsGlobal(JsonElement json) =>
+        json.ValueKind == JsonValueKind.Object
+        && json.TryGetProperty("global", out var value)
+        && value.ValueKind == JsonValueKind.True;
 
     private static double? GetNumber(JsonElement json, string name) =>
         json.ValueKind == JsonValueKind.Object

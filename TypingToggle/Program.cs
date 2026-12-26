@@ -26,21 +26,57 @@ if (args is ["forget"])
     return 0;
 }
 
-if (args is not [var id] || !ulong.TryParse(id, out var channelId))
+ulong[] channels;
+if (args is ["all"])
+{
+    var path = Path.Combine(AppContext.BaseDirectory, "channels.txt");
+    try
+    {
+        channels = File.Exists(path) ? ChannelList.Parse(File.ReadAllLines(path)) : [];
+    }
+    catch (FormatException e)
+    {
+        Console.WriteLine($"{path}: {e.Message}");
+        return 2;
+    }
+
+    if (channels.Length == 0)
+    {
+        Console.WriteLine($"No channels. Put one channel id per line in {path}");
+        return 2;
+    }
+}
+else if (args is [var id] && ulong.TryParse(id, out var channelId))
+{
+    channels = [channelId];
+}
+else
 {
     Console.WriteLine("Usage:");
     Console.WriteLine("  TypingToggle <channelid>");
+    Console.WriteLine("  TypingToggle all");
     Console.WriteLine("  TypingToggle stop");
     Console.WriteLine("  TypingToggle forget");
     return 2;
 }
 
-using var channelLock = new Mutex(false, $@"Local\TypingToggle-{channelId}", out var isNew);
-if (!isNew)
+var locks = new Dictionary<ulong, Mutex>();
+foreach (var channel in channels)
 {
-    Console.WriteLine("Already typing in that channel.");
-    return 1;
+    var channelLock = new Mutex(false, $@"Local\TypingToggle-{channel}", out var isNew);
+    if (isNew)
+    {
+        locks[channel] = channelLock;
+    }
+    else
+    {
+        channelLock.Dispose();
+        Console.WriteLine($"Already typing in {channel}.");
+    }
 }
+
+if (locks.Count == 0)
+    return 1;
 
 var token = store.Load();
 if (token is null)
@@ -77,17 +113,21 @@ using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = fal
 };
 
 Console.WriteLine("Press Ctrl+C or run 'TypingToggle stop' to stop.");
-var typer = new Typer(http, message => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {message}"));
-var refused = await typer.RunAsync(token, channelId, cts.Token);
+var typer = new Typer(http, (channel, message) =>
+    Console.WriteLine($"{DateTime.Now:HH:mm:ss} {(channels.Length > 1 ? $"{channel} " : "")}{message}"));
+var refused = await typer.RunAllAsync(token, locks.Keys, cts.Token);
 
-if (refused == HttpStatusCode.Unauthorized)
+foreach (var channelLock in locks.Values)
+    channelLock.Dispose();
+
+if (refused.Contains(HttpStatusCode.Unauthorized))
 {
     stop.Set();
     store.Delete();
     Console.WriteLine("Saved token deleted. Run it again to enter a new one.");
 }
 
-return refused is null ? 0 : 1;
+return refused.All(status => status is null) ? 0 : 1;
 
 static string ReadToken()
 {
