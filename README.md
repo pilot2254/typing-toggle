@@ -3,6 +3,8 @@ the most useless application i ever made
 
 shows you as typing in a discord channel until you stop it
 
+![showcase](showcase.gif)
+
 ```
 TypingToggle <channelid>
 TypingToggle stop
