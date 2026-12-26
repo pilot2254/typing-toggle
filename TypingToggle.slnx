@@ -1,3 +1,4 @@
 <Solution>
+  <Project Path="TypingToggle.Tests/TypingToggle.Tests.csproj" />
   <Project Path="TypingToggle/TypingToggle.csproj" />
 </Solution>
