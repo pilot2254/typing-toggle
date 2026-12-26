@@ -18,6 +18,8 @@ TypingToggle forget
 
 ## build
 
+the exe ends up in `build`
+
 ```
 dotnet test
 dotnet publish TypingToggle -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:DebugType=none
